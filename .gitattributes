@@ -1,0 +1,5 @@
+# The shell drivers must keep LF endings, otherwise they fail on macOS and Linux
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.json text eol=lf
