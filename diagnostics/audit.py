@@ -275,7 +275,7 @@ for n in (5, 10, 20):
     for a in ARMS:
         jv = recs[t]['arms'][a]['crpsb%d' % n]
         nv = float(Z['%s%d' % (a, n)][row].mean())
-        chk('t=%d %s crpsb%-2d：json %.6f = npz %.6f' % (t, a, n, jv, nv), abs(jv - nv) < 2e-6)
+        chk('t=%d %s crpsb%-2d: json %.6f = npz %.6f' % (t, a, n, jv, nv), abs(jv - nv) < 2e-6)
 
 # ================= A8 =================
 print()
