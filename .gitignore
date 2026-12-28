@@ -17,3 +17,14 @@ figures_out/
 *.log
 .DS_Store
 Thumbs.db
+
+# The optional archived SCC fit is a separate asset.
+reference/
+*.dll
+*.so
+*.dylib
+*.pdb
+*.lib
+*.npz
+*.npy
+*.nc

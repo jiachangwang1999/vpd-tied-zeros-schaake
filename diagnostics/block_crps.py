@@ -20,7 +20,6 @@ import config  # noqa: E402
 
 import isolated_cells as IA          # noqa: E402
 import spatial_indices as SA        # noqa: E402
-import daily_metrics as D7              # noqa: E402
 
 M = 50
 ARMS = ['scc', 'rnd', 'trc', 'vpd']
@@ -88,7 +87,7 @@ def day_job(t):
 
     rk = dict(
         rnd=SA.invert(SA.order_key(Tt, rnd, rnd)).astype(np.uint8),
-        trc=SA.invert(SA.order_key(Tt, D7.nbsum(Tt, 3), rnd)).astype(np.uint8),
+        trc=SA.invert(SA.order_key(Tt, SA.nb_sum(Tt, 3), rnd)).astype(np.uint8),
         vpd=SA.invert(SA.order_key(Tt, -Vp, rnd)).astype(np.uint8),
     )
     idx = np.arange(IA.N)

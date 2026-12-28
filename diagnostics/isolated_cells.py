@@ -16,13 +16,13 @@ import os, sys, json
 import datetime as dt
 import numpy as np
 from scipy.ndimage import minimum_filter, convolve
-from scipy.special import ndtr, ndtri
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config  # noqa: E402
 
 import ensemble_data as GX
 import seasonal_calibration as F
+import template_sampling as TS
 
 la, lo, N, NMEM = GX.la, GX.lo, GX.N, GX.NMEM
 ai, aj, I0, J0 = GX.ai, GX.aj, GX.I0, GX.J0
@@ -31,7 +31,7 @@ LID = (ai - I0) * W + (aj - J0)
 LANDM = np.zeros(H * W, bool); LANDM[LID] = True
 LANDM = LANDM.reshape(H, W)
 
-def gen2(t):
+def calibrated_day(t):
     wc_f = float(F.Z_FC) ** GX.LAM_F
     rng = np.random.default_rng(GX.SEED + t)
     k = int(GX.mon[t]); kk = k - 1
@@ -40,23 +40,18 @@ def gen2(t):
     f = F.pw_fwd(fc_t.copy(), GX.LAM_F)
     mf = GX.MF[kk]; sf = GX.SF[kk]; rr = GX.RHO
     mo_t = GX.muo[kk]; so_t = GX.sdo[kk]
-    np.minimum(f, mf + sf * ndtri(F.PEXT), out=f)
-    low = f <= wc_f
-    if low.any():
-        u = rng.random(int(low.sum())) * np.maximum(ndtr((wc_f - mf[low]) / sf[low]), 1e-12)
-        f[low] = mf[low] + sf[low] * ndtri(np.maximum(u, 1e-12))
-    mu_c = mo_t + rr * (so_t / sf) * (f - mf)
-    sd_c = so_t * np.sqrt(np.maximum(1.0 - rr ** 2, 0.0))
-    y = F.pw_inv(mu_c[None, :] + sd_c[None, :] * rng.normal(size=(NMEM, N)), GX.LAM_O)
-    np.maximum(y, 0.0, out=y)
+    y = F.sample_scc(f, mf, sf, mo_t, so_t, rr, wc_f, GX.LAM_O, NMEM, rng, t)
+    return k, o, fc_t, y
+
+def gen2(t):
+    k, o, fc_t, y = calibrated_day(t)
     ys = np.sort(y, axis=0)
 
-    Pn, Vn = GX.pool(k)
-    rng2 = np.random.default_rng(GX.SEED + t + 777)
-    oi = rng2.choice(Pn.shape[0], size=NMEM, replace=False)
-    Tt = np.asarray(Pn[oi], np.float64)
-    Vp = np.asarray(Vn[oi], np.float64)
-    rnd = rng2.random((NMEM, N))
+    # 2026-12-21 canonical seasonal +/-7-day template dates; jitter 12345+t.
+    Tt, Vp = TS.templates(t)
+    Tt = Tt.astype(np.float64)
+    Vp = Vp.astype(np.float64)
+    rnd = TS.jitter(t, N)
 
     order_n = np.argsort(Tt + rnd * 1e-6, axis=0, kind='stable')
     is0 = (Tt == 0.0)

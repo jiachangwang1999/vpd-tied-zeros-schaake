@@ -18,6 +18,7 @@ import os, sys, json, time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config  # noqa: E402
+from vpd_methods import deficit
 
 import numpy as np
 import datetime as dt
@@ -83,7 +84,14 @@ def main():
     tm = np.load(os.path.join(EXTRA, f'tmax_{TAG}.npy'), mmap_mode='r')
     tn = np.load(os.path.join(EXTRA, f'tmin_{TAG}.npy'), mmap_mode='r')
     v9 = np.load(os.path.join(EXTRA, f'vprp9am_{TAG}.npy'), mmap_mode='r')
-    for nm_, arr in [('tmax', tm), ('tmin', tn), ('vprp9am', v9)]:
+    method = os.environ.get('VPD_METHOD', 'awra')
+    folder = os.environ.get('VPD_15_DIR') or EXTRA
+    boundary = np.load(os.path.join(folder, '19901231.npz'))
+    inputs = [('tmax', tm), ('tmin', tn), ('vprp9am', v9)]
+    if method != 'aligned09':
+        v15 = np.load(os.path.join(folder, f'vprp3pm_{TAG}.npy'), mmap_mode='r')
+        inputs.append(('vprp3pm', v15))
+    for nm_, arr in inputs:
         assert arr.shape == (NT, la.size), f'{nm_} has shape {arr.shape}, expected {(NT, la.size)}'
     log('input arrays have shape (%d, %d)' % (NT, la.size))
 
@@ -93,25 +101,24 @@ def main():
         sel_all = np.where(mon == k)[0]
         t1 = time.time()
 
-        Tmax = np.asarray(tm[sel_all], np.float32)
+        # Lag on the complete calendar before selecting monthly templates.
+        def previous(arr, name):
+            values = arr[np.maximum(sel_all - 1, 0)]
+            if sel_all[0] == 0:
+                values[0] = boundary[name]
+            return values
+        Tmax = previous(tm, 'tmax')
         Tmin = np.asarray(tn[sel_all], np.float32)
-        Vp = np.asarray(v9[sel_all], np.float32)
-        ok = (np.isfinite(Tmax).all(1) & np.isfinite(Tmin).all(1)
-              & np.isfinite(Vp).all(1))
-        n_drop = int((~ok).sum())
-        if n_drop:
-            for j in np.nonzero(~ok)[0]:
-                dropped.append(int(dat[sel_all[j]]))
-            log('  [missing] month %2d drops %d days: %s' %
-                (k, n_drop, [int(dat[sel_all[j]]) for j in np.nonzero(~ok)[0]][:8]))
-        sel = sel_all[ok]
-        Tmax, Tmin, Vp = Tmax[ok], Tmin[ok], Vp[ok]
+        Vp = previous(v9, 'vprp9am')
+        P15 = None if method == 'aligned09' else previous(v15, 'vprp3pm')
+        n_drop = 0
+        sel = sel_all
         nck = BASE + sel
 
-        vpd = 0.5 * (es_kpa(Tmax) + es_kpa(Tmin)) - Vp / 10.0
-        np.maximum(vpd, 0.0, out=vpd)
-        vpd = vpd.astype(np.float32)
-        del Tmax, Tmin, Vp
+        vpd = deficit(Tmax, Tmin, Vp, P15, method)
+        if not np.isfinite(vpd).all():
+            raise ValueError(f'Incomplete aligned weather data for month {k}')
+        del Tmax, Tmin, Vp, P15
 
         R = np.asarray(d.variables['rainfall'][nck, :], np.float32)
         if not np.isfinite(R).all():
@@ -153,13 +160,13 @@ def main():
     log('%d days in total (%d dropped), dry frequency %.4f, wet (>0.2 mm) %.4f'
         % (tot, len(dropped), zero_all, wet_all))
 
-    meta = dict(source_nc=OBS_NC, date_file=DATE_F, extra=EXTRA,
+    meta = dict(method=method, boundary_dir=folder, source_nc=OBS_NC, date_file=DATE_F, extra=EXTRA,
                 start=str(START), end=str(END), nt=NT, nday_used=tot,
                 nland=int(la.size),
                 dropped_days=sorted(dropped),
                 nmem_pool={str(s['month']): s['nday'] for s in stats},
-                vpd_def='max(esm - vprp9am/10, 0) ; esm = 0.5*(es(Tmax)+es(Tmin)) ; es in kPa',
-                checks=dict(nc_date_axis=True, land_order=True, nan_days_dropped=True),
+                vpd_def='vpd_methods.deficit in kPa, Tmax and pressures d-1, Tmin d',
+                checks=dict(nc_date_axis=True, land_order=True, require_complete=True),
                 months=stats, minutes=(time.time() - t0) / 60.0)
     with open(os.path.join(POOL_DIR, 'meta.json'), 'w', encoding='utf-8') as fh:
         json.dump(meta, fh, ensure_ascii=False, indent=1)

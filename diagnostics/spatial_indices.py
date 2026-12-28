@@ -13,7 +13,7 @@ identical under every ordering, because the marginal of a cell is untouched.
 import os, sys, json, time
 
 import numpy as np
-from scipy.ndimage import label, sum as ndsum, maximum as ndmax, uniform_filter
+from scipy.ndimage import label, sum as ndsum, maximum as ndmax, uniform_filter, convolve
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config  # noqa: E402
@@ -153,6 +153,17 @@ def nb_key(Tt, size):
         den = uniform_filter(m.astype(np.float64), size, mode='constant')
         out[k] = (num / np.maximum(den, 1e-9)).reshape(-1)[LID]
     return out
+
+def nb_sum(Tt, size=3):
+    """Surrounding-rainfall key: sum of the 3x3 neighborhood of each template member."""
+    K = np.ones((size, size), np.float64)
+    out = np.empty(Tt.shape, np.float64)
+    for k in range(Tt.shape[0]):
+        G = IA.to_grid(Tt[k]).astype(np.float64)
+        G[~np.isfinite(G)] = 0.0
+        out[k] = convolve(G, K, mode='constant', cval=0.0).reshape(-1)[LID]
+    return out
+
 
 def invert(order):
     rk = np.empty(order.shape, np.int16)
