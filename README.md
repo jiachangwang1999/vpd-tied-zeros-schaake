@@ -32,9 +32,11 @@ Both grids use days since 1991-01-01 and the same land mask in the same order. T
 
 Skip this step when the arrays are ready. The paper run starts with prepared data. For users who already have packed grids, `python run.py inputs` converts local files under data/awap_extra/{tmax,tmin,vprp9am,vprp3pm}/ named YYYYMMDDYYYYMMDD.grid.Z into arrays. This optional step requires gzip, the temperatures and pressures for 1991–2023, and the previous day's values specified above. Use an empty VPD_EXTRA_DIR for conversion to avoid overwriting an existing set of arrays.
 
-### Archived parameters and calibration
+### Fitted SCC parameters
 
-For the reported estimates, unpack the separate fitted-parameter archive in the repository root. The expected file is reference/params.npz. The restore script checks its SHA-256, the solver identifier, the grid correspondence and evaluation dates before extracting the test arrays from the two NetCDFs. The fit uses observations from 1991–2023 and paired forecasts and observations from 2018–2023. The paper uses the archived joint refit, including the fallback for fully censored grid-cell months.
+The repository includes the fitted SCC parameters used in the paper at [`reference/params.npz`](reference/params.npz). Both `python run.py paper` and `python run.py reference` use this file directly. You only need to supply the meteorological inputs described above.
+
+The restore script checks the SHA-256 checksum of the parameter file, the solver identifier, the grid correspondence and the evaluation dates before extracting the test arrays from the two NetCDFs. The fit uses observations from 1991–2023 and paired forecasts and observations from 2018–2023. The paper uses the archived joint refit, including the fallback for fully censored grid-cell months.
 
 A separate command, `python run.py calibrate`, estimates parameters using the Python implementation. Use a fresh directory for this alternative. Its optimizer can yield different estimates from the archived accelerated fit. Some verification tests and case plots check the published counts exactly and may reject a new fit. The optional refit does not recreate the historical sequence of incremental updates to the archived parameters.
 
@@ -45,7 +47,7 @@ Run `python run.py paper` in a fresh checkout with all inputs ready. Use an empt
 | Stage, in order | Products or checks |
 | --- | --- |
 | templates | Build monthly storage pools and the 731 × 50 window7_v1 date table. Dates are drawn without replacement from a ±7 calendar-day window across 1991–2023. |
-| reference | Restore the archived fit and prepare obs_te.npy and fc_te.npy. |
+| reference | Load the bundled SCC parameters and prepare `obs_te.npy` and `fc_te.npy`. |
 | kernel | Compile the production shuffle library. |
 | replay | Reconstruct the three orderings and save national daily records and 1° block scores. |
 | diagnostics | Compute pairings, variogram scores, the distribution of excess zeros, mapped scores, nine-scale fair CRPS and the Figure 3 maximum. |

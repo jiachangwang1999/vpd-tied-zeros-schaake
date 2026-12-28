@@ -18,8 +18,7 @@ figures_out/
 .DS_Store
 Thumbs.db
 
-# The optional archived SCC fit is a separate asset.
-reference/
+# Compiled libraries and data arrays
 *.dll
 *.so
 *.dylib
@@ -28,3 +27,7 @@ reference/
 *.npz
 *.npy
 *.nc
+
+# Include only the fitted SCC parameters used in the paper.
+/reference/*
+!/reference/params.npz

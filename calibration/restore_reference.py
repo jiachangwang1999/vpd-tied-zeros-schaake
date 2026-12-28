@@ -17,7 +17,7 @@ SHA256 = "a2e2dab2d6fcbe1ba81cb0399343437e01adce57ca2492e1fdd1c26b83188382"
 def extract():
     ref = ROOT / 'reference' / 'params.npz'
     if not ref.is_file():
-        sys.exit('Unpack the separate fitted parameter archive at reference/params.npz first.')
+        sys.exit('Missing reference/params.npz. Restore this file from the same release as the code.')
     if hashlib.sha256(ref.read_bytes()).hexdigest() != SHA256:
         sys.exit('Unexpected parameter file. Check the version of the archived fit.')
     out = Path(config.CALIB_DIR)

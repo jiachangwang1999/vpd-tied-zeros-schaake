@@ -1,7 +1,7 @@
 {
   "title": "Code for: Tied Zeros in Precipitation Ensemble Reordering: Spatial Impacts and a Physically Informed Solution",
   "upload_type": "software",
-  "description": "Code for the Australian rainfall ensemble reordering study. The workflow compares Random, Neighboring rainfall and vapor pressure deficit using a common seasonal template sample (±7 days). It covers Figures 1–7, Figures S1–S3, Tables 1–2 and the tie-breaking sensitivity experiment. A synthetic example can be run without the source grids. Reproduction of the reported results requires prepared input grids from the Bureau of Meteorology and ECMWF and the separate archived calibration parameters.",
+  "description": "Code for the Australian rainfall ensemble reordering study. The workflow compares Random, Neighboring rainfall and vapor pressure deficit using a common seasonal template sample (±7 days). It covers Figures 1–7, Figures S1–S3, Tables 1–2 and the tie-breaking sensitivity experiment. A synthetic example can be run without the source grids. The repository includes the fitted SCC parameters used in the study. Reproducing the results also requires prepared input grids from the Australian Bureau of Meteorology and ECMWF.",
   "creators": [
     {
       "name": "Wang, Jiachang",
