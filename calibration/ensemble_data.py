@@ -12,16 +12,16 @@ import config  # noqa: E402
 import numpy as np
 import netCDF4 as nc4
 from scipy.ndimage import uniform_filter
-from scipy.special import ndtr, ndtri
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 import seasonal_calibration as F
+import template_sampling as TS
 
 OUT = config.CALIB_DIR
 OBS_NC = config.OBS_FILE
-POOL = config.POOL_DIR
+POOL = config.TEMPLATE_DIR
 NDAY, NMEM = 731, 50
 SEED = 1234
 R = 15
@@ -43,6 +43,12 @@ mon = F.month_of_days(F.TE0, NDAY)
 _P = {}
 _V = {}
 def pool(k):
+    """Raw monthly template arrays (low-level access; not a sampling rule).
+
+    Template-date sampling is defined only in template_sampling.py
+    (seasonal +/-7-day window, 2026-12-21).  Never choose rows from pool(k)
+    directly for a model experiment.
+    """
     if k not in _P:
         _P[k] = np.load(os.path.join(POOL, 'pool_%02d.npy' % k), mmap_mode='r')
         _V[k] = np.load(os.path.join(POOL, 'vpdp_%02d.npy' % k), mmap_mode='r')
@@ -67,24 +73,16 @@ def gen(t):
     f = F.pw_fwd(np.asarray(fc[t], np.float64), LAM_F)
     mf = MF[kk]; sf = SF[kk]; rr = RHO
     mo_t = muo[kk]; so_t = sdo[kk]
-    np.minimum(f, mf + sf * ndtri(F.PEXT), out=f)
-    low = f <= wc_f
-    if low.any():
-        u = rng.random(int(low.sum())) * np.maximum(ndtr((wc_f - mf[low]) / sf[low]), 1e-12)
-        f[low] = mf[low] + sf[low] * ndtri(np.maximum(u, 1e-12))
-    mu_c = mo_t + rr * (so_t / sf) * (f - mf)
-    sd_c = so_t * np.sqrt(np.maximum(1.0 - rr ** 2, 0.0))
-    y = F.pw_inv(mu_c[None, :] + sd_c[None, :]
-                 * rng.normal(size=(NMEM, N)), LAM_O)
-    np.maximum(y, 0.0, out=y)
+    y = F.sample_scc(f, mf, sf, mo_t, so_t, rr, wc_f, LAM_O, NMEM, rng, t)
     ys = np.sort(y, axis=0)
 
-    Pn, Vn = pool(k)
-    rng2 = np.random.default_rng(SEED + t + 777)
-    oi = rng2.choice(Pn.shape[0], size=NMEM, replace=False)
-    Tt = np.asarray(Pn[oi], np.float64)
-    Vp = np.asarray(Vn[oi], np.float64)
-    rnd = rng2.random((NMEM, N))
+    # 2026-12-21: template dates use the canonical +/-7-day window table.
+    # The random tie-breaking jitter keeps its own fixed stream 12345 + t and
+    # is no longer drawn after the date choice from a shared RNG.
+    Tt, Vp = TS.templates(t)
+    Tt = Tt.astype(np.float64)
+    Vp = Vp.astype(np.float64)
+    rnd = TS.jitter(t, N)
 
     order_n = np.argsort(Tt + rnd * 1e-6, axis=0, kind='stable')
     is0 = (Tt == 0.0)

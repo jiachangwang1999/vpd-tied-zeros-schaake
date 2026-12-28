@@ -57,7 +57,6 @@ PROCS = int(os.environ.get('SCC_PROCS', '0')) or max(1, min(12, (os.cpu_count() 
 MLE_MAXIT = int(os.environ.get('SCC_MLE_MAXIT', '300'))
 USE_NM = os.environ.get('SCC_NM', '1') == '1'
 SELFTEST = os.environ.get('SCC_SELFTEST', '0') == '1'
-SKIP_EVAL = os.environ.get('SCC_SKIP_EVAL', '0') == '1'
 EM_IT = 12 if SMOKE else 80
 OUTDIR = os.environ.get('VPD_CALIB_DIR') or config.CALIB_DIR
 BLKDIR = os.path.join(OUTDIR, 'blocks')
@@ -81,6 +80,63 @@ def pw_fwd(z, lam):
 
 def pw_inv(w, lam):
     return np.power(np.maximum(w, 0.0), 1.0 / lam)
+
+
+RAIN_CAP_MM = float(os.environ.get("SCC_RAIN_CAP_MM", "1000"))
+if not RAIN_CAP_MM > 0:
+    raise ValueError("SCC_RAIN_CAP_MM must be positive (inf disables rejection)")
+
+
+def sample_scc(f, mf, sf, mo, so, rho, fc_limit, lam_o, nmem, rng, day):
+    """SCC §2d. Input f is transformed. Rows are members, columns are cells."""
+    from scipy.special import log_ndtr, ndtri_exp
+
+    # GPT 2026-12-18: draw the censored predictor anew for every member.
+    # Reserve the previous predictor stream so the other errors and template
+    # draws remain paired with the historical experiment.
+    low = f <= fc_limit
+    count = int(low.sum())
+    rng.random(count)
+    eps = rng.normal(size=(nmem, f.size))
+    capped = np.minimum(f, mf + sf * ndtri(PEXT))
+    mean = mo + rho * so * ((capped - mf) / sf)
+    scale = so * np.sqrt(np.maximum(1.0 - rho**2, 0.0))
+    latent = mean + scale * eps
+    if count:
+        predictor_rng = np.random.default_rng(331027 + day)
+        upper = (fc_limit - mf[low]) / sf[low]
+        log_mass = log_ndtr(upper)
+        # Work in log space even if the truncated tail is extremely small.
+        for member in range(nmem):
+            prob = np.maximum(predictor_rng.random(count), np.finfo(float).tiny)
+            z = ndtri_exp(np.log(prob) + log_mass)
+            latent[member, low] = (mo[low] + rho[low] * so[low] * z
+                                   + scale[low] * eps[member, low])
+    # GPT 2026-12-18: reject the entire member draw, including its
+    # censored predictor. Keep the downstream template RNG unchanged.
+    rain = pw_inv(latent, lam_o)
+    row, col = np.nonzero(rain > RAIN_CAP_MM)
+    if row.size:
+        retry = np.random.default_rng([781633, int(day)])
+        for _ in range(10000):
+            mu = mean[col].copy()
+            cens = low[col]
+            if cens.any():
+                ix = col[cens]
+                logp = log_ndtr((fc_limit - mf[ix]) / sf[ix])
+                u = np.maximum(retry.random(ix.size), np.finfo(float).tiny)
+                mu[cens] = mo[ix] + rho[ix]*so[ix]*ndtri_exp(logp + np.log(u))
+            draw = pw_inv(mu + scale[col]*retry.normal(size=row.size), lam_o)
+            rain[row, col] = draw
+            reject = draw > RAIN_CAP_MM
+            if not reject.any():
+                break
+            row, col = row[reject], col[reject]
+        else:
+            raise RuntimeError(f"SCC rejection failed: day={day}, cell={col[0]}")
+    if not np.isfinite(rain).all():
+        raise ValueError(f"Nonfinite SCC rain on day {day}")
+    return rain
 
 # =====================================================================
 # =====================================================================
@@ -260,9 +316,36 @@ def _mon_all():
 
 # =====================================================================
 # =====================================================================
+# GPT 2026-12-18: solve the left-censored normal likelihood for each
+# month. b=(threshold-mu)/sigma. Profile sigma analytically at fixed b.
+def profile_month(w, wc, cens):
+    from scipy.special import log_ndtr
+    v = np.where(cens, 0., w.astype(float) - wc)
+    n = (~cens).sum(axis=0)
+    c = len(w) - n
+    d = v.sum(axis=0) / np.maximum(n, 1)
+    d2 = (v*v).sum(axis=0) / np.maximum(n, 1)
+    lower, upper = np.full_like(d, -100.), np.full_like(d, 10.)
+    for _ in range(48):
+        b = (lower + upper) / 2
+        t = np.sqrt((b*d)**2 + 4*d2)
+        sd = np.where(b >= 0, (b*d+t)/2, 2*d2/np.maximum(t-b*d, 1e-25))
+        score = c*np.exp(-b*b/2-log_ndtr(b))/np.sqrt(2*np.pi) - n*(b+d/np.maximum(sd,1e-25))
+        lower = np.where(score > 0, b, lower)
+        upper = np.where(score > 0, upper, b)
+    mu = wc - sd*b
+    fallback = (n == 0) | (b <= -99.99) | (b >= 9.99) | ~(sd > 0)
+    if fallback.any():
+        # Fully censored data have no unique finite MLE. Preserve the
+        # previous approximation here and record the mask for exclusion.
+        m0, s0 = em_censored(w[:, fallback], wc[fallback], iters=EM_IT, cens=cens[:, fallback])
+        mu[fallback], sd[fallback] = m0, s0
+    return mu, sd, fallback
+
+
 def process_block(arg):
     (j, c0, c1, lam_o, lam_f) = arg
-    out_fn = os.path.join(BLKDIR, 'par_b%03d.npz' % j)
+    out_fn = os.path.join(BLKDIR, 'par_profile_v1_b%03d.npz' % j)
     if os.path.exists(out_fn):
         return (j, 'skip', 0.0)
     t0 = time.time()
@@ -274,11 +357,12 @@ def process_block(arg):
     obs = np.load(os.path.join(BLKDIR, 'obs_b%03d.npy' % j))        # (OBS_TEND, nb) f32
     Ow_all = pw_fwd(obs, lam_o)
     muo = np.zeros((12, nb)); sdo = np.zeros((12, nb))
+    fallback = np.zeros((12, nb), bool)
     wcv = np.full(nb, wc_o)
     for k in range(1, 13):
         rl = np.nonzero(mon_all == k)[0]
-        muo[k - 1], sdo[k - 1] = em_censored(
-            Ow_all[rl], wcv, iters=EM_IT,
+        muo[k - 1], sdo[k - 1], fallback[k - 1] = profile_month(
+            Ow_all[rl], wcv,
             cens=(obs[rl] <= np.float32(Z_OBS)))
     ow_tr = np.ascontiguousarray(Ow_all[TR0:TR1])
     o_cen = np.ascontiguousarray(obs[TR0:TR1] <= np.float32(Z_OBS))
@@ -301,7 +385,7 @@ def process_block(arg):
             np.asarray(ow_tr[:, i], np.float64), np.asarray(fw_tr[:, i], np.float64),
             muo[mi, i], sdo[mi, i], ocv, fcv, o_cen[:, i], f_cen[:, i])
     np.savez(out_fn, cols=np.arange(c0, c1), muo=muo.astype(np.float32),
-             sdo=sdo.astype(np.float32), par=Par, nll=Nll)
+             sdo=sdo.astype(np.float32), par=Par, nll=Nll, fallback=fallback)
     return (j, 'ok', time.time() - t0)
 
 # =====================================================================
@@ -398,20 +482,24 @@ def main():
 
     par = np.zeros((M, 5)); muo = np.zeros((12, M)); sdo = np.zeros((12, M))
     for j in range(NBLK):
-        z = np.load(os.path.join(BLKDIR, 'par_b%03d.npz' % j))
+        z = np.load(os.path.join(BLKDIR, 'par_profile_v1_b%03d.npz' % j))
         cols = z['cols']
+        if j == 0: fallback = np.zeros((12, M), bool)
+        fallback[:, cols] = z['fallback']
         par[cols] = z['par']
         muo[:, cols] = z['muo']; sdo[:, cols] = z['sdo']
     log('parameters collected: median b %.3f, d %.3f, r %.3f'
         % (np.median(par[:, 1]), np.median(par[:, 3]), np.median(par[:, 4])))
     np.savez(os.path.join(OUTDIR, 'params.npz'), par=par, muo=muo, sdo=sdo,
-             cols=sel, lam_o=lam_o, lam_f=lam_f)
-    if SKIP_EVAL:
-        log('CALIB_SKIP_EVAL=1, stopping after the parameters'); return
+             cols=sel, lam_o=lam_o, lam_f=lam_f, fallback=fallback, solver="profile_v1")
 
-    from evaluate_calibration import run_eval
-    run_eval(OUTDIR, sel, la, lo, par, muo, sdo, lam_o, lam_f,
-             NDAY=NDAY, SS=SS, NMEM=NMEM, log=log)
+    # Write only the validation inputs. The production replay samples the
+    # calibrated members and uses the seasonal date table in template_sampling.
+    assert MODE == 'full' and NDAY == 731 and NMEM == 50
+    np.save(os.path.join(OUTDIR, 'obs_te.npy'),
+            read_cols(OBS_NC, 'rainfall', TE0, TE1, sel))
+    np.save(os.path.join(OUTDIR, 'fc_te.npy'),
+            read_cols(CTRL_NC, 'ecmwf_tp', TE0 - CTRL_T0_NC, TE1 - CTRL_T0_NC, sel))
 
 if __name__ == '__main__':
     import multiprocessing as mp

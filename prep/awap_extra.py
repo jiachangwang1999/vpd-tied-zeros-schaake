@@ -47,10 +47,9 @@ RAIN_RAW = str(config.AWAP_RAIN_RAW)
 RAIN_NC = str(config.OBS_FILE)
 OUT = str(config.EXTRA_DIR)
 
-# The three variables the deficit needs, and one more that the Bureau supplies
-# on the same grid. vprp3pm is kept as an option; nothing here reads it.
+# Both vapor pressure observations are required for the daily estimate.
 VARS = ['tmax', 'tmin', 'vprp9am', 'vprp3pm']
-DEFAULT_VARS = 'tmax,tmin,vprp9am'
+DEFAULT_VARS = 'tmax,tmin,vprp9am,vprp3pm'
 NROWS, NCOLS = 691, 886
 MIN_BYTES = 50000
 
@@ -216,7 +215,7 @@ def main():
     ap.add_argument('--verify', action='store_true')
     ap.add_argument('--vars', default=DEFAULT_VARS,
                     help='variables to convert, comma separated; the deficit '
-                         'needs tmax,tmin,vprp9am only')
+                         'needs tmax,tmin,vprp9am,vprp3pm only')
     args = ap.parse_args()
 
     VARS = [v.strip() for v in args.vars.split(',') if v.strip()]
@@ -238,6 +237,16 @@ def main():
     print('[*] output -> %s' % OUT)
 
     os.makedirs(OUT, exist_ok=True)
+    # The first rainfall day needs the preceding day's maximum and vapour
+    # pressures. Never wrap to the last row of the template period.
+    if a == date(1991, 1, 1):
+        prev = (a - timedelta(days=1)).strftime('%Y%m%d')
+        boundary = {}
+        for v in VARS:
+            if v != 'tmin':
+                fn = os.path.join(RAW, v, prev + prev + '.grid.Z')
+                boundary[v] = to_land_rain(read_grid(fn), mask)
+        np.savez(os.path.join(OUT, prev + '.npz'), **boundary)
     mm = {}
     for v in VARS:
         p = os.path.join(OUT, '%s_%s_%s.npy' % (v, a.strftime('%Y%m%d'), b.strftime('%Y%m%d')))

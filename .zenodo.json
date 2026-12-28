@@ -1,7 +1,7 @@
 {
-  "title": "Code for: Tied Zeros in the Schaake Shuffle: Consequences and Tie-Breaking by Vapor Pressure Deficit",
+  "title": "Code for: Tied Zeros in Precipitation Ensemble Reordering: Spatial Impacts and a Physically Informed Solution",
   "upload_type": "software",
-  "description": "Analysis code for the paper. It converts the packed daily grids of the Bureau of Meteorology to arrays on the land grid, builds the monthly template pools from the AWAP rainfall analyses, calibrates the TIGGE control forecast with the seasonally coherent calibration of Wang et al. (2019), orders the tied zeros of the calibrated marginal at random, by the surrounding rainfall and by the vapor pressure deficit, and reproduces the counts, the scores, the two tables and the six figures. Input data are public (Bureau of Meteorology AWAP, ECMWF TIGGE) and are not redistributed here.",
+  "description": "Code for the Australian rainfall ensemble reordering study. The workflow compares Random, Neighboring rainfall and vapor pressure deficit using a common seasonal template sample (±7 days). It covers Figures 1–7, Figures S1–S3, Tables 1–2 and the tie-breaking sensitivity experiment. A synthetic example can be run without the source grids. Reproduction of the reported results requires prepared input grids from the Bureau of Meteorology and ECMWF and the separate archived calibration parameters.",
   "creators": [
     {
       "name": "Wang, Jiachang",
@@ -10,17 +10,13 @@
     {
       "name": "Wang, Quan J.",
       "affiliation": "Department of Infrastructure Engineering, The University of Melbourne; College of Hydrology and Water Resources, Hohai University"
-    },
-    {
-      "name": "Wang, Jun",
-      "affiliation": "School of Civil Engineering, Shandong University"
     }
   ],
   "license": "MIT",
   "access_right": "open",
   "language": "eng",
   "keywords": [
-    "Schaake shuffle",
+    "Schaake Shuffle",
     "ensemble post-processing",
     "rainfall forecast",
     "zero values",

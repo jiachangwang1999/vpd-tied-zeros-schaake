@@ -1,177 +1,77 @@
-# Code for "Tied Zeros in the Schaake Shuffle: Consequences and Tie-Breaking by Vapor Pressure Deficit"
+# Tied Zeros in Precipitation Ensemble Reordering: Spatial Impacts and a Physically Informed Solution
 
-Code for the paper. It covers the chain behind the figures, the two tables and
-the numbers quoted in the text: converting the packed Bureau grids to arrays
-on the land grid, building the monthly template pools from the observed
-record, calibrating the forecast, ordering the tied zeros in three ways, and
-scoring what each ordering produces.
+This repository contains the analysis code for daily Australian forecasts in 2024–2025. It compares Random, Neighboring rainfall and vapor pressure deficit (VPD) within the Schaake Shuffle. The three orderings use the same 50 calibrated values and the same 50 template dates each day.
 
-Neither the observations nor the forecasts are redistributed. The rainfall
-analyses are published by the Australian Bureau of Meteorology and the
-forecasts by ECMWF; both are public and both are downloaded from the sources
-listed below.
+## Try the methods without meteorological data
 
----
+Use Python 3.11 or newer, a C compiler with a GCC-compatible command line, and a fresh environment. The local tests used Python 3.13.5, NumPy 2.5.1, SciPy 1.18.0, Matplotlib 3.11.1, netCDF4 1.7.4 and pandas 3.0.3. Other combinations have not been tested. Set CC to a compiler executable if cc is unavailable. An absolute path to Zig is also supported. Windows users can set $env:CC in PowerShell.
 
-## 1. Layout
-
-```
-config.py        every path the package reads and writes
-prep/            the packed AWAP grids, converted to arrays on the land grid
-calibration/     template pools, the seasonal calibration, the calibrated members
-diagnostics/     the orderings, the counts, the scores and the checks
-figures/         the six figures
-  picks/         the cells and days that Figure 5 shows
-run/             shell drivers that call the above in order
-data/            input, not included
-pool/ results/ work/ figures_out/    written at run time
+```sh
+python -m pip install -r requirements.txt
+python run.py smoke
+python run.py paper --plan
 ```
 
-Every script can be run on its own. They import each other by plain module
-name, so `config.py` adds the four directories to the import path on import;
-nothing depends on the working directory.
+The smoke test compiles production/shuf.c and checks all three rankings against NumPy on a synthetic 3 × 3 grid, including positive rainfall ties, dry pair counts, preservation of calibrated values and isolated cells. It also tests the daily VPD calculation. Use a separate checkout for the full run because the smoke test creates a library under work/.
 
-## 2. Requirements
+## Inputs for the paper run
 
-Python 3.9 or newer.
+Source data and provider download utilities are excluded. Obtain data via the [Australian Bureau of Meteorology](https://www.bom.gov.au/climate/maps/) and [ECMWF TIGGE archive](https://ecds.ecmwf.int/datasets/tigge-forecasts). The two NetCDFs are **prepared inputs**. Provider downloads must be assembled, matched by valid date and aligned to the same land-point order before this workflow starts. This package does not download the data, create the land mask or regrid native TIGGE files.
 
-```bash
-pip install -r requirements.txt
-```
-
-`netCDF4` needs the netCDF C library, which the wheels for Linux, macOS and
-Windows already carry. The calibration, the orderings and the scores all run
-on the CPU and use the cores that are available.
-
-## 3. Data sources
-
-| Input | Source | Where the code expects it |
-| --- | --- | --- |
-| Daily rainfall analyses, 0.05 degree | Australian Bureau of Meteorology, AWAP | `data/awap_rainfall_1991_2025_v2.nc` |
-| 24-hour rainfall forecast, control member | ECMWF, TIGGE archive | `data/ecmwf_rainfall_2016_2025.nc` |
-| 50-member rainfall forecast, test period | ECMWF, TIGGE archive | `data/ecmwf_ens_test_50mem.nc`, exploratory branch only |
-
-The vapor pressure deficit of a template day is not a field in any of these
-files. It is computed from the daily maximum and minimum temperature and the
-9 am vapor pressure, which the Bureau publishes on the same grid as the
-rainfall. Those three variables arrive as packed text grids and are converted
-to arrays on the 278,827-point land grid by `prep/awap_extra.py`, the first
-stage of the chain; `build_template_pool.py` then reads them from
-`data/awap_extra_np/`. The conversion is the one place where the grid is
-flipped, since the Bureau writes north to south and the land mask runs the
-other way, which is why `awap_extra.py --verify` compares a rainfall day
-against the analysis file point by point before the rest is trusted.
-
-`data/fc_vpd/fc_vpd_rank.npy` and `data/_prep/nn_index_cache.npz` are two
-further inputs that the chain does not produce. Both belong to the exploratory
-branch and neither is read anywhere on the path the paper takes.
-
-The analysis and forecast files share one land mask and one 0.05 degree grid;
-`config.py` holds the paths, and `VPD_DATA_DIR` moves them all at once.
-
-The three windows, fixed throughout:
-
-| Stage | Window |
+| Path under data/ | Required contents |
 | --- | --- |
-| Template period | 1991-01-01 to 2023-12-31 |
-| Training period | 2018-01-01 to 2023-12-31 |
-| Test period | 2024-01-01 to 2025-12-31 |
+| awap_rainfall_1991_2025_v2.nc | rainfall in mm/day, float32, dimensions time × land_point (12,784 × 278,827), daily from 1991-01-01. Include time, lat_land, lon_land and the 691 × 886 land_mask. |
+| ecmwf_rainfall_2016_2025.nc | ecmwf_tp in mm, float32 (3,593 × 278,827), daily from 2016-03-01. Include time, lat_land, lon_land. Use the 00 UTC unperturbed control, accumulated over 24 hours and mapped by nearest neighbor to the 0.05° AWAP grid. |
+| awap_extra_np/ | Four NumPy arrays on the same land grid, the date vector and the previous-day boundary values described below. |
 
-The windows follow one day index counted from 1991-01-01, the first day of the
-analysis record. `TR0` is 9862, the first day of 2018; `TR1` and `TE0` are both
-12053, the first day of 2024, so the upper end is exclusive. `SCC_TR0` and
-`SCC_TR1` override the first two from the environment.
+Supply tmax_19910101_20231231.npy, tmin_19910101_20231231.npy, vprp9am_19910101_20231231.npy and vprp3pm_19910101_20231231.npy. Each is a 12,053 × 278,827 float32 array in day and land-point order (°C and hPa). Supply dates_19910101_20231231.npy as a daily YYYYMMDD integer vector and 19901231.npz with the previous day's tmax, vprp9am and vprp3pm land vectors.
 
-## 4. Running the chain
+Both grids use days since 1991-01-01 and the same land mask in the same order. The mask is flattened in row-major order, with latitude increasing from south to north. The rainfall day ends at 09:00 local time. AWRA-L v7 weights combine the previous maximum temperature and current minimum (0.85/0.15), and the previous 09:00 and 15:00 pressures (0.2/0.8). See calibration/vpd_methods.py for the temperature guard and nonnegative deficit. The optional alignment check in prep/awap_extra.py --verify also expects the corresponding packed rainfall grids under data/awap_daily/.
 
-```bash
-export VPD_DATA_DIR=$PWD/data
+### Optional conversion of local files
 
-bash run/01_prep.sh         # temperature and vapor pressure on the land grid
-bash run/02_pool.sh         # monthly template pools
-bash run/03_calibrate.sh    # fit, then generate and score the members
-bash run/04_ensemble.sh     # the three orderings of one common ensemble
-bash run/05_diagnostics.sh  # counts, scores, tables
-bash run/06_figures.sh      # figures 1-6 and table 1
-```
+Skip this step when the arrays are ready. The paper run starts with prepared data. For users who already have packed grids, `python run.py inputs` converts local files under data/awap_extra/{tmax,tmin,vprp9am,vprp3pm}/ named YYYYMMDDYYYYMMDD.grid.Z into arrays. This optional step requires gzip, the temperatures and pressures for 1991–2023, and the previous day's values specified above. Use an empty VPD_EXTRA_DIR for conversion to avoid overwriting an existing set of arrays.
 
-`run/run_all.sh` calls the six in order. Each stage writes into
-`pool/`, `results/`, `work/` and `figures_out/`, all created on import of
-`config.py`; nothing is written next to the scripts.
+### Archived parameters and calibration
 
-Stage 3 is by far the longest. The fit visits every land point of the
-training period, and `log_scc.txt` in `results/` records each block as it
-finishes. Stage 5 visits all 731 test days once per ordering and takes a few
-hours on eight cores.
+For the reported estimates, unpack the separate fitted-parameter archive in the repository root. The expected file is reference/params.npz. The restore script checks its SHA-256, the solver identifier, the grid correspondence and evaluation dates before extracting the test arrays from the two NetCDFs. The fit uses observations from 1991–2023 and paired forecasts and observations from 2018–2023. The paper uses the archived joint refit, including the fallback for fully censored grid-cell months.
 
-## 5. Figures and tables
+A separate command, `python run.py calibrate`, estimates parameters using the Python implementation. Use a fresh directory for this alternative. Its optimizer can yield different estimates from the archived accelerated fit. Some verification tests and case plots check the published counts exactly and may reject a new fit. The optional refit does not recreate the historical sequence of incremental updates to the archived parameters.
 
-| Item | Produced by | Reads |
+## Full analysis
+
+Run `python run.py paper` in a fresh checkout with all inputs ready. Use an empty writable work area with substantial free disk space and memory. The full analysis includes several passes over 731 days and the ten-repeat sensitivity experiment. Use an individual stage to resume after checking that all cached files belong to the same configuration. Avoid mixing stale outputs. Do not disable Python assertions.
+
+| Stage, in order | Products or checks |
+| --- | --- |
+| templates | Build monthly storage pools and the 731 × 50 window7_v1 date table. Dates are drawn without replacement from a ±7 calendar-day window across 1991–2023. |
+| reference | Restore the archived fit and prepare obs_te.npy and fc_te.npy. |
+| kernel | Compile the production shuffle library. |
+| replay | Reconstruct the three orderings and save national daily records and 1° block scores. |
+| diagnostics | Compute pairings, variogram scores, the distribution of excess zeros, mapped scores, nine-scale fair CRPS and the Figure 3 maximum. |
+| verify | Check calendar sampling, calibrated samples, three orderings, national summaries, both tables and multiscale scores. |
+| figures | Render seven main figures and three supplementary figures. |
+| sensitivity | Compile the seed experiment and evaluate the baseline plus ten randomized repeats. NBR_shared is the paper method. NBR_independent is an auxiliary control. |
+
+The stages are available as `python run.py STAGE`. Set VPD_DATA_DIR to a different input folder. Set VPD_EXTRA_DIR to the location of the prepared arrays if they are outside data/awap_extra_np. Other overrides are VPD_POOL_DIR, VPD_CALIB_DIR, VPD_WORK_DIR, VPD_PROD_DIR and VPD_FIG_DIR. Use absolute paths. Several stages use multiple worker processes. Start with a small number of workers when resources are limited. The archive includes no compiled libraries or raw meteorological grids.
+
+## Where to find the results
+
+| Item | Source | Output under the default directories |
 | --- | --- | --- |
-| Figure 1, the tied ranks at one cell | `figures/figure1_tied_ranks.py` | - |
-| Figure 2, the same cell under three orderings | `figures/figure2_tie_breaking.py` | - |
-| Figure 3, two kinds of anomalous position | `figures/figure3_field_enlargement.py` | `results/`, `pool/` |
-| Figure 4, wet frequency against the VPD percentile | `figures/figure4_wet_frequency.py` | `work/vpd_wet_frequency.json`, `work/vpd_dry_neighbors.json` |
-| Figure 5, one member on four days | `figures/figure5_member_fields.py` | `results/`, `pool/`, `figures/picks/` |
-| Figure 6, regional score against rainfall class | `figures/figure6_regional_crps.py` | `work/block_scores.npz` |
-| Table 1, over-zeroed against isolated | `diagnostics/table1_contingency.py` | `results/`, `pool/` |
-| Table 2, isolated cells by type | `diagnostics/table2_isolated_by_type.py` | `results/`, `pool/` |
+| Figures 1 and 2 | figures/figure1_framework.py and figure2_tie_breaking.py | figures_out/methods/figure1_framework.png and figures_out/paper/fig_2.png |
+| Figure 3 | figures/figure3_compare.py --binary | figures_out/figure3_binary.png |
+| Figure 4 | diagnostics/delta_counts.py and figures/figure4_delta.py | figures_out/paper/fig_4.png |
+| Figure 5 and S1–S3 | figures/extract_cases.py and figure5_cases.py, with figures/picks/pick_big_final.json | figures_out/paper/fig_5.png and fig_S1.png to fig_S3.png |
+| Figure 6 | diagnostics/aggregate_maps.py, diagnostics/fig5_crps050.py and figures/figure6_spatial.py | figures_out/paper/fig_6.png |
+| Figure 7 | diagnostics/fair_crps_scales.py and figures/figure7_crps.py | figures_out/paper/fig_7.png and rainfall_1deg.csv |
+| Tables 1 and 2 | diagnostics/per_field_tables.py | work/per_field/table1.csv and table2.csv |
+| Seed sensitivity | diagnostics/tie_seed_*.py and diagnostics/tie_seed.c | work/tie_seed_sensitivity/summary.csv |
 
-Figures 1 and 2 are schematic: they draw one cell of one day and carry no
-data beyond that cell, so they need nothing from the runs. Figures 3 and 5
-draw from the calibrated ensemble and the template pool, so they follow
-stage 3. Figures 4 and 6 and the two tables read what stage 5 writes.
+For Figure 4 the denominator is the number of isolated wet cells paired with dry templates under Random. Figures 5 and S1–S3 use fixed zero-based member indices and 200 × 200 windows. The cases were selected for illustration, favoring the regional ordering Random > Neighboring rainfall > VPD. Each window maximizes the Random count for that member. Isolated cells are identified on the full grid before clipping. Figure 6 uses 0.5° blocks, Table 2 and Figure 7b use 1° blocks, and Figure 7a covers nine scales from 0.05° to 3°. Table 1 aggregates counts across 36,550 fields before calculating rates. Internal labels RND, NBR (also trc) and VPD denote the three methods.
 
-## 6. Configuration
+## Validation scope
 
-All nine paths live in `config.py` and can be overridden by the environment
-variable of the same name:
+The synthetic test, reconstruction of the evaluation arrays from aligned grids, regeneration of the template-date table, selected national replay days, first-day seed experiment, three verification scripts, both tables and all ten plots were checked with the study inputs or saved intermediate products. The entire pipeline from raw packed inputs and the optional Python refit have not been rerun end to end in this distribution.
 
-| Variable | Default | Holds |
-| --- | --- | --- |
-| `VPD_DATA_DIR` | `./data` | the input files |
-| `VPD_OBS_FILE` | `./data/awap_rainfall_1991_2025_v2.nc` | the rainfall analyses |
-| `VPD_AWAP_RAW` | `./data/awap_extra` | the packed temperature and vapor pressure grids |
-| `VPD_AWAP_RAIN_RAW` | `./data/awap_daily` | the packed rainfall grids, read by `--verify` only |
-| `VPD_EXTRA_DIR` | `./data/awap_extra_np` | the converted arrays |
-| `VPD_POOL_DIR` | `./pool` | the monthly template pools |
-| `VPD_CALIB_DIR` | `./results` | the fitted parameters, the members, and `pool/` inside it |
-| `VPD_WORK_DIR` | `./work` | everything the diagnostics write |
-| `VPD_FIG_DIR` | `./figures_out` | the figures |
-
-The runs themselves are configured by constants at the top of each script,
-which the environment may override: `SCC_MODE` (the calibration is fitted on
-the whole grid by default, or on a box for a quick look), `SCC_TR0`/`SCC_TR1`
-(the training window), `NDAY` (the test period), `SCC_PROCS` (processes) and
-`SCC_SKIP_EVAL` (stop after the parameters).
-
-The diagnostics visit the whole test period by default. `NDAY` and `STEP`
-shorten that for a first look: `NDAY=10 STEP=73` gives ten days spread over
-the 731 and finishes in minutes, at which point the counts are indicative
-rather than the numbers in the paper.
-
-## 7. Notes
-
-- The calibrated members are drawn cell by cell, so the distribution is right
-  at every cell and nothing ties one cell to its neighbor. Ordering the tied
-  zeros is the step that supplies the dependence in space and in time; the
-  paper reports what changes when the zeros are ordered by the vapor pressure
-  deficit instead of at random.
-- Four orderings carry the paper: `scc` for the calibrated marginal before any
-  ordering, and `rnd`, `trc`, `vpd` for the three ways of placing the members.
-  `daily_metrics.py` also holds `ecc_*` and `trc5` from an earlier comparison
-  against an ordering taken from the raw ensemble; they are kept for
-  completeness and none of them contributes a number to the paper.
-- The seeds differ by purpose rather than by accident. Members are drawn with
-  `1234 + t`; the second stream that places the VPD ordering is `1234 + t +
-  777`; the random key of the `rnd` ordering is `12345 + t`. Every script that
-  needs one of these rebuilds it from the same expression, which is why the
-  orderings agree from script to script.
-- `results/pool/` holds the monthly template pools of the observed record, one
-  file per month, written by `evaluate_calibration.py` beside the parameters.
-  `order_members.py` reads them next to the pools in `pool/`.
-- `SCC_SKIP_EVAL=1` fits and stops, which is what to use when only the
-  parameters are of interest.
-- `audit.py` recomputes the counts and the block scores by a second,
-  deliberately different route and compares them position by position. It is
-  the script to run first if a number in the paper has to be reproduced.
+The MIT license covers the software. Obtain the source data separately under the providers' terms.
